@@ -1,16 +1,18 @@
 # cloudflare-worker-deploy
 
-Deploy a static HTML site as a Cloudflare Worker via the API — wrap a static
+## What it does
+
+Deploy a static HTML site as a Cloudflare Worker via the API: wrap a static
 page into a Worker module and upload it programmatically. No `wrangler`, no
 build server, no storage bucket.
 
 Two small stdlib-only Python scripts:
 
-- **`build_worker.py`** — wraps a static HTML file into a `worker.mjs` ES
+- **`build_worker.py`**: wraps a static HTML file into a `worker.mjs` ES
   module that serves the page from the edge. Optionally inlines local assets
   (images, etc.) as base64 data-URIs so the Worker is a single self-contained
   file.
-- **`deploy.py`** — uploads `worker.mjs` to Cloudflare with a multipart
+- **`deploy.py`**: uploads `worker.mjs` to Cloudflare with a multipart
   `PUT` to the Workers Scripts API, reading credentials from environment
   variables.
 
@@ -28,7 +30,7 @@ export CF_API_TOKEN=your_scoped_token
 python deploy.py --name my-site --module worker.mjs
 ```
 
-After deploy the Worker is live at `https://my-site.<your-subdomain>.workers.dev`.
+If `workers.dev` is enabled for the Worker, it is live at `https://my-site.<your-subdomain>.workers.dev`.
 
 ## Why serve a static site as a Worker?
 
@@ -42,7 +44,7 @@ For a small static page, a Worker is often the simplest thing that works:
   to drop into CI or a script. No `wrangler` install required.
 
 This is a good fit for landing pages, status pages, and small single-file
-sites. It is not meant for large multi-page sites with many assets — for that,
+sites. It is not meant for large multi-page sites with many assets. For that,
 static hosting (Cloudflare Pages or R2) is the better tool.
 
 ## The build step
@@ -51,14 +53,14 @@ static hosting (Cloudflare Pages or R2) is the better tool.
 
 1. **Reads the HTML** from `--html` (default `index.html`).
 2. **Optionally inlines assets** when `--inline-assets` is passed. It scans
-   `src=` / `href=` attributes, and for any reference that points at a local
-   file that exists on disk, it replaces the reference with a
-   `data:<mime>;base64,<...>` URI. Remote URLs, existing data-URIs, anchors,
-   and missing files are left untouched. The result is a Worker with no
-   external asset dependencies.
+   `src=` / `href=` attributes and replaces each local file inside the HTML
+   folder with a `data:<mime>;base64,<...>` URI. A reference that points
+   outside that folder stops the build. Remote URLs, existing data-URIs,
+   anchors and missing files are left untouched, so the result can still
+   have external asset dependencies.
 3. **Escapes and wraps** the HTML into a JS template literal and writes the
    module. Escaping order matters: backslashes first, then backticks, then the
-   `${` interpolation sequence — otherwise the template literal breaks.
+   `${` interpolation sequence. Otherwise the template literal breaks.
 
 The generated `worker.mjs` looks like:
 
@@ -87,7 +89,7 @@ PUT /accounts/{account_id}/workers/scripts/{script_name}
 
 The multipart body has two parts:
 
-- a **`metadata`** part: JSON declaring `"main_module": "worker.mjs"` so
+- a **`metadata`** part: JSON declaring the uploaded filename as `main_module` so
   Cloudflare knows the entrypoint is an ES module (not the older
   service-worker format), plus a `compatibility_date`.
 - the **module file** part, with the form field name matching the
@@ -105,7 +107,7 @@ Domain**. That action provisions the route *and* the edge SSL certificate and
 wires the hostname to the Worker.
 
 A plain `CNAME` record pointing your domain at `my-site.workers.dev` does
-**not** work — it returns **HTTP 522** (connection timed out), because
+**not** work. It returns **HTTP 522** (connection timed out), because
 `*.workers.dev` is not an origin you can CNAME to.
 
 Add a Custom Domain either way:
@@ -135,7 +137,7 @@ Add a Custom Domain either way:
   The minimum permission is **Account → Workers Scripts → Edit**. (Adding a
   Custom Domain via the API also needs **Zone → Workers Routes → Edit** on the
   target zone.)
-- Provide it to the scripts via environment variables — never hardcoded,
+- Provide it to the scripts via environment variables, never hardcoded,
   never committed:
 
   ```bash
@@ -147,6 +149,17 @@ Add a Custom Domain either way:
 either is missing. The `.gitignore` ignores `.env` and the build output so
 secrets and generated files stay out of the repo.
 
+## Current limitations
+
+- The Worker returns the same page for every path, so a mistyped address still gets a normal page.
+- The inliner finds `src` and `href` by pattern. A missing file prints a warning and stays in the page as a broken link.
+- `deploy.py` only uploads the script. Connecting a custom domain is a separate step.
+
+## What's next
+
+- Return `404` for paths that do not exist.
+- Add a `--strict-assets` flag that stops the build when a file is missing.
+
 ## Files
 
 | File | Purpose |
@@ -157,8 +170,8 @@ secrets and generated files stay out of the repo.
 
 ## Requirements
 
-Python 3.8+. Standard library only — no third-party packages.
+Python 3.8+. Standard library only (no third-party packages).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
