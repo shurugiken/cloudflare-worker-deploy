@@ -16,6 +16,7 @@ import mimetypes
 import os
 import re
 import sys
+from pathlib import Path
 
 # Attributes that can reference a local asset we may want to inline.
 # Matches src="..." and href="..." (single or double quoted).
@@ -39,9 +40,10 @@ def is_local_asset(url):
 def inline_assets(html, base_dir):
     """Replace local asset references with base64 data-URIs.
 
-    Only inlines files that exist on disk relative to `base_dir`. Anything
-    remote, already a data-URI, or missing is left untouched.
+    Only inlines files whose resolved paths stay inside `base_dir`.
+    Remote URLs, data-URIs, and missing files within that folder are unchanged.
     """
+    base_path = Path(base_dir).resolve()
 
     def replace(match):
         url = match.group("url")
@@ -50,16 +52,28 @@ def inline_assets(html, base_dir):
 
         # Strip any query string / fragment before resolving on disk.
         clean = url.split("?", 1)[0].split("#", 1)[0]
-        asset_path = os.path.normpath(os.path.join(base_dir, clean))
-        if not os.path.isfile(asset_path):
+        asset_path = Path(base_dir, clean)
+        try:
+            resolved = asset_path.resolve()
+            exists = resolved.is_file()
+        except (OSError, RuntimeError) as error:
+            raise ValueError(f"could not resolve asset reference: {url}") from error
+
+        try:
+            inside = Path(os.path.commonpath((base_path, resolved))) == base_path
+        except ValueError:
+            inside = False
+        if not inside and (exists or not clean.startswith("/")):
+            raise ValueError(f"asset reference points outside the HTML folder: {url}")
+        if not exists:
             print(f"  skip (not found): {url}", file=sys.stderr)
             return match.group(0)
 
-        mime, _ = mimetypes.guess_type(asset_path)
+        mime, _ = mimetypes.guess_type(str(asset_path))
         if mime is None:
             mime = "application/octet-stream"
 
-        with open(asset_path, "rb") as fh:
+        with resolved.open("rb") as fh:
             encoded = base64.b64encode(fh.read()).decode("ascii")
 
         data_uri = f"data:{mime};base64,{encoded}"
@@ -108,7 +122,10 @@ def build(html_path, out_path, do_inline):
 
     if do_inline:
         base_dir = os.path.dirname(os.path.abspath(html_path))
-        html = inline_assets(html, base_dir)
+        try:
+            html = inline_assets(html, base_dir)
+        except ValueError as error:
+            sys.exit(f"error: {error}")
 
     worker = WORKER_TEMPLATE.format(html=js_escape(html))
 
